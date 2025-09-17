@@ -1,0 +1,694 @@
+npm run build
+```jsx
+import React, { useState, useRef, useEffect } from 'react';
+
+const App = () => {
+  const [audioFiles, setAudioFiles] = useState([]);
+  const [selectedFile, setSelectedFile] = useState(null);
+  const [waveformData, setWaveformData] = useState(null);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [effects, setEffects] = useState({
+    echo: false,
+    reverb: false,
+    equalizer: false,
+    pitch: 1,
+    noiseReduction: false,
+    autoTune: false
+  });
+  const [volume, setVolume] = useState(1);
+  const [playbackRate, setPlaybackRate] = useState(1);
+  const [muted, setMuted] = useState(false);
+  const [activeTab, setActiveTab] = useState('editor');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  const audioContextRef = useRef(null);
+  const analyserRef = useRef(null);
+  const sourceRef = useRef(null);
+  const gainNodeRef = useRef(null);
+  const playbackRateNodeRef = useRef(null);
+  const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
+
+  // Sound effects library
+  const soundEffects = [
+    { id: 1, name: 'تصفيق', category: 'بشر', type: 'applause', duration: 2.5 },
+    { id: 2, name: 'انفجار', category: 'آلات', type: 'explosion', duration: 3.2 },
+    { id: 3, name: 'خطوات', category: 'طبيعة', type: 'footsteps', duration: 4.1 },
+    { id: 4, name: 'زر', category: 'آلات', type: 'button', duration: 0.8 },
+    { id: 5, name: 'جرس', category: 'آلات', type: 'bell', duration: 1.5 },
+    { id: 6, name: 'أمواج', category: 'طبيعة', type: 'waves', duration: 5.0 },
+    { id: 7, name: 'رعد', category: 'طبيعة', type: 'thunder', duration: 3.8 },
+    { id: 8, name: 'موسيقى خلفية', category: 'سينمائي', type: 'background', duration: 30.0 },
+    { id: 9, name: 'ضحك', category: 'بشر', type: 'laugh', duration: 2.3 },
+    { id: 10, name: 'بكاء', category: 'بشر', type: 'cry', duration: 3.5 }
+  ];
+
+  const categories = ['جميع', 'بشر', 'طبيعة', 'آلات', 'سينمائي'];
+
+  // Initialize Web Audio API
+  useEffect(() => {
+    audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+    analyserRef.current = audioContextRef.current.createAnalyser();
+    analyserRef.current.fftSize = 2048;
+    
+    gainNodeRef.current = audioContextRef.current.createGain();
+    playbackRateNodeRef.current = audioContextRef.current.createBufferSource();
+    
+    return () => {
+      if (audioContextRef.current) {
+        audioContextRef.current.close();
+      }
+    };
+  }, []);
+
+  // Draw waveform
+  useEffect(() => {
+    if (canvasRef.current && waveformData) {
+      const canvas = canvasRef.current;
+      const ctx = canvas.getContext('2d');
+      const width = canvas.width;
+      const height = canvas.height;
+      
+      ctx.clearRect(0, 0, width, height);
+      
+      // Background
+      ctx.fillStyle = '#111827';
+      ctx.fillRect(0, 0, width, height);
+      
+      // Waveform
+      ctx.strokeStyle = '#60a5fa';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      
+      const data = waveformData;
+      const sliceWidth = width / data.length;
+      let x = 0;
+      
+      for (let i = 0; i < data.length; i++) {
+        const v = data[i] / 128.0;
+        const y = v * height / 2 + height / 2;
+        
+        if (i === 0) {
+          ctx.moveTo(x, y);
+        } else {
+          ctx.lineTo(x, y);
+        }
+        
+        x += sliceWidth;
+      }
+      
+      ctx.stroke();
+      
+      // Current time indicator
+      if (duration > 0) {
+        const progressX = (currentTime / duration) * width;
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(progressX, 0);
+        ctx.lineTo(progressX, height);
+        ctx.stroke();
+      }
+    }
+  }, [waveformData, currentTime, duration]);
+
+  const handleFileUpload = (event) => {
+    const files = Array.from(event.target.files);
+    processAudioFiles(files);
+  };
+
+  const handleDragOver = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const files = Array.from(e.dataTransfer.files);
+    processAudioFiles(files);
+  };
+
+  const processAudioFiles = async (files) => {
+    const newFiles = [];
+    
+    for (const file of files) {
+      if (file.type.startsWith('audio/')) {
+        const audioUrl = URL.createObjectURL(file);
+        const response = await fetch(audioUrl);
+        const arrayBuffer = await response.arrayBuffer();
+        const audioBuffer = await audioContextRef.current.decodeAudioData(arrayBuffer);
+        
+        const channelData = audioBuffer.getChannelData(0);
+        const samples = 1000;
+        const sampleStep = Math.floor(channelData.length / samples);
+        const waveform = [];
+        
+        for (let i = 0; i < samples; i++) {
+          waveform.push((channelData[i * sampleStep] + 1) * 128);
+        }
+        
+        const newFile = {
+          id: Date.now() + Math.random(),
+          name: file.name,
+          url: audioUrl,
+          buffer: audioBuffer,
+          duration: audioBuffer.duration,
+          waveform
+        };
+        
+        newFiles.push(newFile);
+      }
+    }
+    
+    setAudioFiles(prev => [...prev, ...newFiles]);
+    if (newFiles.length > 0 && !selectedFile) {
+      setSelectedFile(newFiles[0]);
+      setWaveformData(newFiles[0].waveform);
+      setDuration(newFiles[0].duration);
+    }
+  };
+
+  const playPause = () => {
+    if (!selectedFile) return;
+    
+    if (isPlaying) {
+      if (sourceRef.current) {
+        sourceRef.current.stop();
+        sourceRef.current = null;
+      }
+      setIsPlaying(false);
+    } else {
+      playAudio();
+    }
+  };
+
+  const playAudio = () => {
+    if (!selectedFile || isPlaying) return;
+    
+    try {
+      if (sourceRef.current) {
+        sourceRef.current.stop();
+      }
+      
+      const source = audioContextRef.current.createBufferSource();
+      source.buffer = selectedFile.buffer;
+      source.connect(analyserRef.current);
+      analyserRef.current.connect(gainNodeRef.current);
+      gainNodeRef.current.connect(playbackRateNodeRef.current || audioContextRef.current.destination);
+      
+      source.start(0, currentTime);
+      sourceRef.current = source;
+      
+      setIsPlaying(true);
+      
+      // Update current time
+      const interval = setInterval(() => {
+        if (audioContextRef.current && isPlaying) {
+          const newTime = audioContextRef.current.currentTime % selectedFile.duration;
+          setCurrentTime(newTime);
+          
+          if (newTime >= selectedFile.duration) {
+            setIsPlaying(false);
+            setCurrentTime(0);
+            clearInterval(interval);
+          }
+        }
+      }, 50);
+      
+      return () => clearInterval(interval);
+    } catch (error) {
+      console.error('Error playing audio:', error);
+    }
+  };
+
+  const seek = (e) => {
+    if (!selectedFile) return;
+    const rect = canvasRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left;
+    const newTime = (x / rect.width) * duration;
+    setCurrentTime(newTime);
+    
+    if (isPlaying) {
+      playPause();
+      setTimeout(() => {
+        playAudio();
+      }, 100);
+    }
+  };
+
+  const applyEffect = (effectName) => {
+    setEffects(prev => ({
+      ...prev,
+      [effectName]: !prev[effectName]
+    }));
+  };
+
+  const previewSoundEffect = (effect) => {
+    // In a real app, this would play the sound effect
+    console.log(`Previewing sound effect: ${effect.name}`);
+  };
+
+  const addSoundEffectToTrack = (effect) => {
+    // In a real app, this would add the effect to the timeline
+    console.log(`Adding sound effect to track: ${effect.name}`);
+  };
+
+  const filteredEffects = soundEffects.filter(effect =>
+    (effect.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+     effect.category.toLowerCase().includes(searchTerm.toLowerCase())) &&
+    (activeTab === 'all' || effect.category === activeTab)
+  );
+
+  return (
+    <div className="min-h-screen bg-gray-900 text-white flex flex-col">
+      {/* Header */}
+      <header className="bg-gray-800 border-b border-gray-700 px-6 py-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center space-x-4">
+            <div className="flex items-center space-x-2">
+              <div className="w-8 h-8 bg-gradient-to-r from-blue-500 to-purple-600 rounded-lg flex items-center justify-center">
+                <svg className="w-5 h-5" fill="currentColor" viewBox="0 0 20 20">
+                  <path fillRule="evenodd" d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.617.793L4.828 14H2a1 1 0 01-1-1v-4a1 1 0 011-1h2.828l3.555-2.844A1 1 0 019.383 3.076z" clipRule="evenodd" />
+                  <path d="M18 8a1 1 0 011 1v2a1 1 0 01-1 1h-2.828l-3.555 2.844A1 1 0 0110 14.076V5.924a1 1 0 011.617-.793L15.172 8H18z" />
+                </svg>
+              </div>
+              <h1 className="text-xl font-bold">AudioMaster Pro</h1>
+            </div>
+          </div>
+          
+          <div className="flex items-center space-x-4">
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded-lg text-sm font-medium transition-colors"
+            >
+              رفع ملف
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              multiple
+              accept="audio/*"
+              onChange={handleFileUpload}
+              className="hidden"
+              capture="user"
+            />
+            
+            <button
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              className="p-2 hover:bg-gray-700 rounded-lg transition-colors"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="flex-1 flex">
+        {/* Sidebar */}
+        {sidebarOpen && (
+          <aside className="w-80 bg-gray-800 border-r border-gray-700 p-6 overflow-y-auto">
+            <div className="space-y-6">
+              {/* Sound Effects Library */}
+              <div>
+                <h3 className="text-lg font-semibold mb-4 flex items-center">
+                  <svg className="w-5 h-5 mr-2" fill="currentColor" viewBox="0 0 20 20">
+                    <path d="M18 3a1 1 0 00-1.196-.98l-10 2A1 1 0 006 5v9.114A4.369 4.369 0 005 14c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V7.82l8-1.6v5.894A4.37 4.37 0 0015 12c-1.657 0-3 .895-3 2s1.343 2 3 2 3-.895 3-2V3z" />
+                  </svg>
+                  مكتبة المؤثرات
+                </h3>
+                
+                <div className="mb-4">
+                  <div className="relative">
+                    <input
+                      type="text"
+                      placeholder="بحث عن مؤثر..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="w-full bg-gray-700 border border-gray-600 rounded-lg pl-10 pr-4 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    <svg className="w-4 h-4 absolute left-3 top-2.5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                    </svg>
+                  </div>
+                </div>
+                
+                <div className="flex flex-wrap gap-2 mb-4">
+                  {categories.map(category => (
+                    <button
+                      key={category}
+                      onClick={() => setActiveTab(category === 'جميع' ? 'all' : category)}
+                      className={`px-3 py-1 rounded-full text-xs font-medium transition-colors ${
+                        activeTab === (category === 'جميع' ? 'all' : category)
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
+                      }`}
+                    >
+                      {category}
+                    </button>
+                  ))}
+                </div>
+                
+                <div className="space-y-2">
+                  {filteredEffects.map(effect => (
+                    <div key={effect.id} className="bg-gray-700 rounded-lg p-3 hover:bg-gray-600 transition-colors">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="font-medium">{effect.name}</h4>
+                          <p className="text-sm text-gray-400">{effect.category} • {effect.duration.toFixed(1)}s</p>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <button
+                            onClick={() => previewSoundEffect(effect)}
+                            className="p-1 hover:bg-gray-500 rounded text-blue-400"
+                          >
+                            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                              <path fillRule="evenodd" d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.617.793L4.828 14H2a1 1 0 01-1-1v-4a1 1 0 011-1h2.828l3.555-2.844A1 1 0 019.383 3.076z" clipRule="evenodd" />
+                            </svg>
+                          </button>
+                          <button
+                            onClick={() => addSoundEffectToTrack(effect)}
+                            className="p-1 hover:bg-gray-500 rounded text-green-400"
+                          >
+                            <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                              <path fillRule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clipRule="evenodd" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              
+              {/* Upload Custom Effects */}
+              <div className="border-t border-gray-700 pt-6">
+                <h3 className="text-lg font-semibold mb-4">رفع مؤثر جديد</h3>
+                <div
+                  className="border-2 border-dashed border-gray-600 rounded-lg p-6 text-center hover:border-blue-500 transition-colors cursor-pointer"
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  <svg className="w-8 h-8 mx-auto text-gray-400 mb-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                  </svg>
+                  <p className="text-sm text-gray-400">اسحب وأفلت ملف صوتي أو انقر للاختيار</p>
+                  <p className="text-xs text-gray-500 mt-1">MP3, WAV, FLAC</p>
+                </div>
+              </div>
+            </div>
+          </aside>
+        )}
+
+        {/* Main Content */}
+        <main className="flex-1 p-6 overflow-y-auto">
+          <div className="max-w-7xl mx-auto">
+            {/* Audio Files List */}
+            {audioFiles.length > 0 && (
+              <div className="mb-6">
+                <h2 className="text-lg font-semibold mb-3">الملفات الصوتية</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {audioFiles.map(file => (
+                    <div
+                      key={file.id}
+                      onClick={() => {
+                        setSelectedFile(file);
+                        setWaveformData(file.waveform);
+                        setDuration(file.duration);
+                      }}
+                      className={`bg-gray-800 border rounded-lg p-4 cursor-pointer transition-all ${
+                        selectedFile?.id === file.id ? 'border-blue-500 ring-2 ring-blue-500/20' : 'border-gray-700 hover:border-gray-600'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between mb-2">
+                        <h3 className="font-medium truncate">{file.name}</h3>
+                        <span className="text-sm text-gray-400">{formatTime(file.duration)}</span>
+                      </div>
+                      <div className="w-full h-16 bg-gray-700 rounded relative overflow-hidden">
+                        <canvas
+                          width="300"
+                          height="64"
+                          className="w-full h-full opacity-60"
+                          style={{ imageRendering: 'pixelated' }}
+                        ></canvas>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Audio Editor */}
+            {selectedFile && (
+              <div className="bg-gray-800 rounded-lg border border-gray-700 overflow-hidden">
+                {/* Waveform Display */}
+                <div className="p-6">
+                  <div
+                    className="w-full h-64 bg-gray-900 rounded-lg mb-4 cursor-pointer relative"
+                    onDragOver={handleDragOver}
+                    onDrop={handleDrop}
+                    onClick={seek}
+                  >
+                    <canvas
+                      ref={canvasRef}
+                      width="800"
+                      height="256"
+                      className="w-full h-full"
+                    ></canvas>
+                  </div>
+                  
+                  {/* Controls */}
+                  <div className="flex items-center justify-between mb-6">
+                    <div className="flex items-center space-x-4">
+                      <button
+                        onClick={playPause}
+                        className="w-12 h-12 bg-blue-600 hover:bg-blue-700 rounded-full flex items-center justify-center transition-colors"
+                      >
+                        {isPlaying ? (
+                          <svg className="w-6 h-6" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zM7 8a1 1 0 012 0v4a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v4a1 1 0 102 0V8a1 1 0 00-1-1z" clipRule="evenodd" />
+                          </svg>
+                        ) : (
+                          <svg className="w-6 h-6 ml-1" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clipRule="evenodd" />
+                          </svg>
+                        )}
+                      </button>
+                      
+                      <div className="flex items-center space-x-2">
+                        <span className="text-sm text-gray-400">{formatTime(currentTime)}</span>
+                        <div className="w-32 bg-gray-700 rounded-full h-2">
+                          <div
+                            className="bg-blue-500 h-2 rounded-full transition-all"
+                            style={{ width: `${duration > 0 ? (currentTime / duration) * 100 : 0}%` }}
+                          ></div>
+                        </div>
+                        <span className="text-sm text-gray-400">{formatTime(duration)}</span>
+                      </div>
+                    </div>
+                    
+                    <div className="flex items-center space-x-4">
+                      <label className="text-sm text-gray-400">تكبير:</label>
+                      <input
+                        type="range"
+                        min="0.5"
+                        max="3"
+                        step="0.1"
+                        value={zoomLevel}
+                        onChange={(e) => setZoomLevel(parseFloat(e.target.value))}
+                        className="w-20 accent-blue-500"
+                      />
+                    </div>
+                  </div>
+                  
+                  {/* Audio Controls */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Basic Controls */}
+                    <div className="space-y-4">
+                      <h3 className="text-lg font-semibold">أدوات التحرير</h3>
+                      <div className="grid grid-cols-2 gap-3">
+                        <button className="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center space-x-2">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                          </svg>
+                          <span>قص</span>
+                        </button>
+                        <button className="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center space-x-2">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0v2a2 2 0 002 2h2a2 2 0 002-2m0 0V7a2 2 0 00-2-2h-2a2 2 0 00-2 2" />
+                          </svg>
+                          <span>نسخ</span>
+                        </button>
+                        <button className="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center space-x-2">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                          </svg>
+                          <span>لصق</span>
+                        </button>
+                        <button className="bg-gray-700 hover:bg-gray-600 p-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center space-x-2">
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+                          </svg>
+                          <span>دمج</span>
+                        </button>
+                      </div>
+                    </div>
+                    
+                    {/* Advanced Controls */}
+                    <div className="space-y-4">
+                      <h3 className="text-lg font-semibold">التحكم في الصوت</h3>
+                      <div className="space-y-3">
+                        <div className="flex items-center justify-between">
+                          <label className="text-sm text-gray-400">مستوى الصوت</label>
+                          <div className="flex items-center space-x-2 w-40">
+                            <svg className="w-4 h-4 text-gray-400" fill="currentColor" viewBox="0 0 20 20">
+                              <path fillRule="evenodd" d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.617.793L4.828 14H2a1 1 0 01-1-1v-4a1 1 0 011-1h2.828l3.555-2.844A1 1 0 019.383 3.076z" clipRule="evenodd" />
+                            </svg>
+                            <input
+                              type="range"
+                              min="0"
+                              max="1"
+                              step="0.1"
+                              value={volume}
+                              onChange={(e) => setVolume(parseFloat(e.target.value))}
+                              className="flex-1 accent-blue-500"
+                            />
+                            <span className="text-sm w-8">{Math.round(volume * 100)}%</span>
+                          </div>
+                        </div>
+                        
+                        <div className="flex items-center justify-between">
+                          <label className="text-sm text-gray-400">سرعة التشغيل</label>
+                          <div className="flex items-center space-x-2 w-40">
+                            <input
+                              type="range"
+                              min="0.5"
+                              max="2"
+                              step="0.1"
+                              value={playbackRate}
+                              onChange={(e) => setPlaybackRate(parseFloat(e.target.value))}
+                              className="flex-1 accent-blue-500"
+                            />
+                            <span className="text-sm w-8">{playbackRate}x</span>
+                          </div>
+                        </div>
+                        
+                        <button
+                          onClick={() => setMuted(!muted)}
+                          className={`flex items-center space-x-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors ${
+                            muted ? 'bg-red-600 hover:bg-red-700' : 'bg-gray-700 hover:bg-gray-600'
+                          }`}
+                        >
+                          <svg className="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                            <path fillRule="evenodd" d="M9.383 3.076A1 1 0 0110 4v12a1 1 0 01-1.617.793L4.828 14H2a1 1 0 01-1-1v-4a1 1 0 011-1h2.828l3.555-2.844A1 1 0 019.383 3.076z" clipRule="evenodd" />
+                            {muted && <path fillRule="evenodd" d="M10 18a8 8 0 110-16 8 8 0 010 16zM7 9a1 1 0 100-2 1 1 0 000 2zm7-1a1 1 0 11-2 0 1 1 0 012 0zm-7.53 2.47a.75.75 0 001.06.06l2.94-2.94 2.94 2.94a.75.75 0 101.06-1.06l-2.94-2.94 2.94-2.94a.75.75 0 10-1.06-1.06l-2.94 2.94-2.94-2.94a.75.75 0 00-1.06 1.06l2.94 2.94-2.94 2.94a.75.75 0 00.06 1.06z" clipRule="evenodd" />}
+                          </svg>
+                          <span>{muted ? 'كتم' : 'إلغاء الكتم'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  {/* Audio Effects */}
+                  <div className="mt-8 pt-6 border-t border-gray-700">
+                    <h3 className="text-lg font-semibold mb-4">التأثيرات الصوتية</h3>
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+                      {[
+                        { name: 'echo', label: 'ECHO', color: 'blue' },
+                        { name: 'reverb', label: 'REVERB', color: 'purple' },
+                        { name: 'equalizer', label: 'EQ', color: 'green' },
+                        { name: 'noiseReduction', label: 'NOISE', color: 'yellow' },
+                        { name: 'autoTune', label: 'AUTO-TUNE', color: 'pink' }
+                      ].map(effect => (
+                        <button
+                          key={effect.name}
+                          onClick={() => applyEffect(effect.name)}
+                          className={`p-3 rounded-lg text-sm font-medium transition-all transform hover:scale-105 ${
+                            effects[effect.name]
+                              ? `bg-${effect.color}-600 hover:bg-${effect.color}-700 text-white`
+                              : 'bg-gray-700 hover:bg-gray-600 text-gray-300'
+                          }`}
+                        >
+                          {effect.label}
+                        </button>
+                      ))}
+                      
+                      <div className="p-3 bg-gray-700 rounded-lg">
+                        <label className="block text-xs font-medium text-gray-400 mb-1">PITCH</label>
+                        <input
+                          type="range"
+                          min="0.5"
+                          max="2"
+                          step="0.1"
+                          value={effects.pitch}
+                          onChange={(e) => setEffects(prev => ({ ...prev, pitch: parseFloat(e.target.value) }))}
+                          className="w-full accent-blue-500"
+                        />
+                        <span className="text-xs text-gray-400 block text-center mt-1">{effects.pitch}x</span>
+                      </div>
+                    </div>
+                  </div>
+                  
+                  {/* Export Options */}
+                  <div className="mt-8 pt-6 border-t border-gray-700">
+                    <h3 className="text-lg font-semibold mb-4">تصدير الملف</h3>
+                    <div className="flex flex-wrap gap-4">
+                      <select className="bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-sm">
+                        <option>MP3</option>
+                        <option>WAV</option>
+                        <option>OGG</option>
+                      </select>
+                      
+                      <select className="bg-gray-700 border border-gray-600 rounded-lg px-4 py-2 text-sm">
+                        <option>128 kbps</option>
+                        <option>192 kbps</option>
+                        <option>320 kbps</option>
+                        <option>Lossless</option>
+                      </select>
+                      
+                      <button className="bg-green-600 hover:bg-green-700 px-6 py-2 rounded-lg text-sm font-medium transition-colors">
+                        تصدير
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+            
+            {/* Empty State */}
+            {!selectedFile && audioFiles.length === 0 && (
+              <div
+                className="border-2 border-dashed border-gray-700 rounded-lg p-12 text-center hover:border-gray-600 transition-colors cursor-pointer"
+                onDragOver={handleDragOver}
+                onDrop={handleDrop}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                <svg className="w-12 h-12 mx-auto text-gray-500 mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
+                </svg>
+                <h3 className="text-lg font-medium text-gray-400 mb-2">ابدأ مشروعك الصوتي</h3>
+                <p className="text-gray-500 mb-4">اسحب وأفلت ملف صوتي هنا أو انقر للاختيار</p>
+                <p className="text-sm text-gray-600">يدعم MP3, WAV, FLAC وتنسيقات صوتية أخرى</p>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+};
+
+// Helper function to format time
+function formatTime(seconds) {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${secs.toString().padStart(2, '0')}`;
+}
+
+export default App;
+```
